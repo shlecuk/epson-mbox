@@ -47,3 +47,21 @@ jobs:
         with:
           name: EpsonMbox-android
           path: EpsonMbox.apk
+
+  release:
+    needs: [windows-exe, android-apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Збірка ${{ github.run_number }}
+          make_latest: true
+          files: |
+            EpsonMbox.exe
+            EpsonMbox.apk
