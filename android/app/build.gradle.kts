@@ -11,10 +11,15 @@ android {
         applicationId = "ua.anvilbrain.epsonmbox"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "2.0"
     }
     buildTypes {
+        // R8 вирізає невикористані іконки з material-icons-extended (інакше APK +20 МБ)
+        debug {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
         release { isMinifyEnabled = false }
     }
     compileOptions {
@@ -30,7 +35,7 @@ dependencies {
     implementation(bom)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
