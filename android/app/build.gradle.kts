@@ -11,8 +11,8 @@ android {
         applicationId = "ua.anvilbrain.epsonmbox"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.0"
+        versionCode = 6
+        versionName = "2.1"
     }
     buildTypes {
         // R8 вирізає невикористані іконки з material-icons-extended (інакше APK +20 МБ)

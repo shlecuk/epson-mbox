@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,22 +52,29 @@ import kotlinx.coroutines.withContext
 
 // ------------------------------------------------------------------ iOS-палітра і шрифт
 
-private object Ios {
-    val bg = Color(0xFFF2F2F7)
-    val card = Color.White
-    val label = Color(0xFF000000)
-    val secondary = Color(0xFF8A8A8E)
-    val separator = Color(0xFFE5E5EA)
-    val blue = Color(0xFF007AFF)
-    val green = Color(0xFF34C759)
-    val orange = Color(0xFFFF9500)
-    val red = Color(0xFFFF3B30)
-    val gray = Color(0xFF8E8E93)
-    val indigo = Color(0xFF5856D6)
-    val teal = Color(0xFF30B0C7)
-    val pink = Color(0xFFFF2D55)
-    val track = Color(0xFFE5E5EA)
-}
+private class Pal(
+    val dark: Boolean,
+    val bg: Color, val card: Color, val label: Color, val secondary: Color, val separator: Color,
+    val blue: Color, val green: Color, val orange: Color, val red: Color, val gray: Color,
+    val indigo: Color, val teal: Color, val pink: Color, val graphite: Color,
+    val track: Color, val placeholder: Color, val chevron: Color, val dialog: Color,
+)
+
+// Системні кольори iOS для світлої і темної теми
+private val LightPal = Pal(
+    false, Color(0xFFF2F2F7), Color.White, Color.Black, Color(0xFF8A8A8E), Color(0xFFE5E5EA),
+    Color(0xFF007AFF), Color(0xFF34C759), Color(0xFFFF9500), Color(0xFFFF3B30), Color(0xFF8E8E93),
+    Color(0xFF5856D6), Color(0xFF30B0C7), Color(0xFFFF2D55), Color(0xFF3A3A3C),
+    Color(0xFFE5E5EA), Color(0xFFC7C7CC), Color(0xFFC4C4C7), Color(0xFFF9F9F9),
+)
+private val DarkPal = Pal(
+    true, Color.Black, Color(0xFF1C1C1E), Color.White, Color(0xFF98989F), Color(0xFF38383A),
+    Color(0xFF0A84FF), Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A), Color(0xFF8E8E93),
+    Color(0xFF5E5CE6), Color(0xFF40C8E0), Color(0xFFFF375F), Color(0xFF636366),
+    Color(0xFF38383A), Color(0xFF48484A), Color(0xFF5A5A5E), Color(0xFF2C2C2E),
+)
+private val LocalPal = staticCompositionLocalOf { LightPal }
+private val Ios: Pal @Composable get() = LocalPal.current
 
 private val Inter = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
@@ -75,21 +83,36 @@ private val Inter = FontFamily(
     Font(R.font.inter_bold, FontWeight.Bold),
 )
 
+@Composable
 private fun t(size: Int, w: FontWeight = FontWeight.Normal, c: Color = Ios.label, ls: Double = -0.2) =
     TextStyle(fontFamily = Inter, fontSize = size.sp, fontWeight = w, color = c, letterSpacing = ls.sp)
 
-private val BoxColors = mapOf(0 to Ios.green, 1 to Ios.orange, 2 to Ios.red)
+@Composable
+private fun boxColor(code: Int?) = when (code) { 0 -> Ios.green; 1 -> Ios.orange; 2 -> Ios.red; else -> Ios.gray }
+
+private val ThemeNames = listOf("Як у системі", "Світла", "Темна")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
+        val prefs = getSharedPreferences("mbox", Context.MODE_PRIVATE)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Ios.blue, background = Ios.bg, surface = Ios.card)) {
-                Box(Modifier.fillMaxSize().background(Ios.bg)) { Screen() }
+            var mode by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
+            val dark = when (mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+            LaunchedEffect(dark) {
+                val tr = android.graphics.Color.TRANSPARENT
+                val style = if (dark) SystemBarStyle.dark(tr) else SystemBarStyle.light(tr, tr)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            val pal = if (dark) DarkPal else LightPal
+            CompositionLocalProvider(LocalPal provides pal) {
+                MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = pal.blue) else lightColorScheme(primary = pal.blue)) {
+                    Box(Modifier.fillMaxSize().background(pal.bg)) {
+                        Screen(themeMode = mode, onThemeChange = {
+                            mode = (mode + 1) % 3; prefs.edit().putInt("theme", mode).apply()
+                        })
+                    }
+                }
             }
         }
     }
@@ -98,7 +121,7 @@ class MainActivity : ComponentActivity() {
 // ------------------------------------------------------------------ екран
 
 @Composable
-fun Screen() {
+fun Screen(themeMode: Int, onThemeChange: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("mbox", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -169,7 +192,7 @@ fun Screen() {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterEnd) {
-                            if (ip.isEmpty()) Text("192.168.1.10", style = t(17, c = Color(0xFFC7C7CC)))
+                            if (ip.isEmpty()) Text("192.168.1.10", style = t(17, c = Ios.placeholder))
                             inner()
                         }
                     },
@@ -197,7 +220,7 @@ fun Screen() {
 
         status?.let { s ->
             val b = s.boxes.firstOrNull()
-            val boxColor = BoxColors[b?.code] ?: Ios.gray
+            val boxColor = boxColor(b?.code)
             val pct = s.tankLevel ?: EpsonSnmp.boxFill(s.supplies)?.second
 
             // ---------------- бокс: велика картка з кільцем
@@ -245,7 +268,7 @@ fun Screen() {
                 Separator()
                 ListRow(Icons.Filled.Palette, Ios.pink, "Кольорові", if (s.pagesColor == null) "—" else fmt(c))
                 Separator()
-                ListRow(Icons.Filled.Contrast, Color(0xFF3A3A3C), "Чорно-білі", if (s.pagesColor == null) "—" else fmt(m))
+                ListRow(Icons.Filled.Contrast, Ios.graphite, "Чорно-білі", if (s.pagesColor == null) "—" else fmt(m))
                 Separator()
                 ListRow(Icons.Filled.WaterDrop, Ios.indigo, "Чорнило", when {
                     s.ink.isEmpty() -> "—"
@@ -292,6 +315,13 @@ fun Screen() {
             }
         }
 
+        Spacer(Modifier.height(26.dp))
+        SectionHeader("Вигляд")
+        Group {
+            ListRow(if (Ios.dark) Icons.Filled.DarkMode else Icons.Filled.LightMode, Ios.indigo,
+                "Тема", ThemeNames[themeMode], onClick = onThemeChange)
+        }
+
         if (log.isNotEmpty()) {
             Spacer(Modifier.height(26.dp))
             SectionHeader("Журнал")
@@ -308,7 +338,7 @@ fun Screen() {
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            containerColor = Color(0xFFF9F9F9),
+            containerColor = Ios.dialog,
             shape = RoundedCornerShape(14.dp),
             title = { Text("Зняти блок?", style = t(17, FontWeight.SemiBold), textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()) },
@@ -368,16 +398,19 @@ private fun ListRow(
     ) {
         IconTile(icon, iconColor)
         Spacer(Modifier.width(14.dp))
-        Text(title, style = t(17, c = titleColor), modifier = Modifier.weight(1f, fill = value == null))
-        if (value != null) {
-            Spacer(Modifier.width(10.dp))
-            Text(value, style = t(17, c = trailingColor), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+        if (value == null) {
+            Text(title, style = t(17, c = titleColor), modifier = Modifier.weight(1f))
+        } else {
+            Text(title, style = t(17, c = titleColor), maxLines = 1)
+            Spacer(Modifier.width(12.dp))
+            Text(value, style = t(17, c = trailingColor), textAlign = TextAlign.End, maxLines = 2,
+                modifier = Modifier.weight(1f))
         }
         if (busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Ios.secondary)
         } else if (chevron) {
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color(0xFFC4C4C7),
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Ios.chevron,
                 modifier = Modifier.size(22.dp).rotate(rot))
         }
     }
@@ -397,12 +430,13 @@ private fun PrimaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 private fun Ring(pct: Int?, color: Color) {
     val target = (pct ?: 0) / 100f
     val p by animateFloatAsState(target, tween(700), label = "ring")
+    val track = Ios.track
     Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val w = 9.dp.toPx()
             val inset = w / 2
             val sz = Size(size.width - w, size.height - w)
-            drawArc(Ios.track, -90f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
+            drawArc(track, -90f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
             drawArc(color, -90f, 360f * p, false, Offset(inset, inset), sz, style = Stroke(w, cap = StrokeCap.Round))
         }
         Text(if (pct != null) "$pct%" else "—", style = t(20, FontWeight.Bold))
