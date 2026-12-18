@@ -139,7 +139,7 @@ fun Screen() {
                     val b = s.boxes.firstOrNull()
                     InfoRow("Бокс", b?.status ?: "принтер не повідомив", BoxColors[b?.code] ?: Color.Unspecified)
                     val fill = EpsonSnmp.boxFill(s.supplies)
-                    val pct = fill?.second
+                    val pct = s.tankLevel ?: fill?.second
                     InfoRow(
                         "Заповнено",
                         when {

@@ -215,6 +215,8 @@ object EpsonSnmp {
         val error: String?, val boxes: List<Box>,
         val fields: Map<Int, ByteArray> = emptyMap(),
         val supplies: List<Supply> = emptyList(),
+        /** Поле ST2 0x0D: рівень боксу в % (0..100), як у Epson Status Monitor */
+        val tankLevel: Int? = null,
     )
 
     private val ERRORS = mapOf(
@@ -272,7 +274,8 @@ object EpsonSnmp {
                 0x40 -> serial = String(item, Charsets.US_ASCII).trim('\u0000', ' ')
             }
         }
-        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes, fields)
+        val tank = fields[0x0D]?.map { it.toInt() and 0xFF }?.firstOrNull { it <= 100 }
+        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes, fields, tankLevel = tank)
     }
 
     private fun parse1284(s: String): Map<String, String> =

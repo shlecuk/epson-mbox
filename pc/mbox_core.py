@@ -238,6 +238,10 @@ def parse_st2(data: bytes) -> dict:
                 if step == 2 and k + 1 < len(item):
                     b["bypass_count"] = item[k + 1]
                 out["boxes"].append(b)
+        elif t == 0x0D:
+            # Бокс(и) обслуговування, як їх читає Epson Status Monitor (E_WT11P0.DLL):
+            # байт 0..100 — рівень у %, інші значення — коди стану ('s', 'n', 0xFF…)
+            out["tanks"] = [b if b <= 100 else None for b in item]
         elif t == 0x40:
             out["serial"] = item.decode("ascii", "replace").strip("\x00 ")
     return out
@@ -277,7 +281,11 @@ def get_status(link) -> dict:
             st["supplies"] = link.supplies()
         except Exception:
             pass
-    st["box_fill"] = box_fill_percent(st["supplies"])
+    tanks = [v for v in st.get("tanks", []) if v is not None]
+    if tanks:
+        st["box_fill"] = ("ST2 0x0D", tanks[0], None, None)
+    else:
+        st["box_fill"] = box_fill_percent(st["supplies"])
     ident = parse_1284(link.ieee1284_id())
     st["model"] = ident.get("MDL") or ident.get("MODEL") or "?"
     if not st.get("serial"):
