@@ -53,9 +53,10 @@ object EpsonSnmp {
         return tlv(0x06, out.toByteArray())
     }
 
-    fun getRequest(o: IntArray, reqId: Int): ByteArray {
+    /** pduTag: 0xA0 = GET, 0xA1 = GETNEXT */
+    fun getRequest(o: IntArray, reqId: Int, pduTag: Int = 0xA0): ByteArray {
         val varbind = tlv(0x30, oid(o) + byteArrayOf(0x05, 0x00))
-        val pdu = tlv(0xA0, int(reqId) + int(0) + int(0) + tlv(0x30, varbind))
+        val pdu = tlv(pduTag, int(reqId) + int(0) + int(0) + tlv(0x30, varbind))
         return tlv(0x30, int(0) + tlv(0x04, "public".toByteArray()) + pdu)
     }
 
@@ -75,8 +76,26 @@ object EpsonSnmp {
 
     private fun toInt(b: ByteArray) = java.math.BigInteger(b).toInt()
 
+    private fun decodeOid(b: ByteArray): IntArray {
+        val out = arrayListOf((b[0].toInt() and 0xFF) / 40, (b[0].toInt() and 0xFF) % 40)
+        var v = 0
+        for (i in 1 until b.size) {
+            val x = b[i].toInt() and 0xFF
+            v = (v shl 7) or (x and 0x7F)
+            if (x and 0x80 == 0) { out.add(v); v = 0 }
+        }
+        return out.toIntArray()
+    }
+
+    class Resp(val reqId: Int, val error: Int, val oid: IntArray, val tag: Int, val value: ByteArray)
+
     /** -> (reqId, errorStatus, value) */
     fun parseResponse(data: ByteArray): Triple<Int, Int, ByteArray> {
+        val r = parseFull(data)
+        return Triple(r.reqId, r.error, r.value)
+    }
+
+    fun parseFull(data: ByteArray): Resp {
         val msg = readTlv(data, 0).value
         var t = readTlv(msg, 0)              // version
         t = readTlv(msg, t.next)              // community
@@ -90,14 +109,17 @@ object EpsonSnmp {
         val vb = readTlv(vbl, 0).value
         val o = readTlv(vb, 0)
         val v = readTlv(vb, o.next)
-        return Triple(toInt(rid.value), toInt(err.value), v.value)
+        return Resp(toInt(rid.value), toInt(err.value), decodeOid(o.value), v.tag, v.value)
     }
 
     // ---------------------------------------------------------------- transport
 
-    fun get(ip: String, o: IntArray, timeoutMs: Int = 3000, retries: Int = 2): ByteArray {
+    fun get(ip: String, o: IntArray, timeoutMs: Int = 3000, retries: Int = 2): ByteArray =
+        request(ip, o, 0xA0, timeoutMs, retries).value
+
+    fun request(ip: String, o: IntArray, pduTag: Int, timeoutMs: Int = 3000, retries: Int = 2): Resp {
         val rid = Random.nextInt(1, 0x7FFFFF)
-        val req = getRequest(o, rid)
+        val req = getRequest(o, rid, pduTag)
         DatagramSocket().use { s ->
             s.soTimeout = timeoutMs
             val addr = InetAddress.getByName(ip)
@@ -108,16 +130,51 @@ object EpsonSnmp {
                         val buf = ByteArray(65535)
                         val pkt = DatagramPacket(buf, buf.size)
                         s.receive(pkt)
-                        val (r, err, value) = parseResponse(buf.copyOf(pkt.length))
-                        if (r == rid) {
-                            if (err != 0) throw IllegalStateException("SNMP помилка $err")
-                            return value
+                        val r = parseFull(buf.copyOf(pkt.length))
+                        if (r.reqId == rid) {
+                            if (r.error != 0) throw IllegalStateException("SNMP помилка ${r.error}")
+                            return r
                         }
                     }
                 } catch (_: SocketTimeoutException) { }
             }
         }
         throw IllegalStateException("Принтер $ip не відповідає (SNMP)")
+    }
+
+    /** GETNEXT по піддереву */
+    fun walk(ip: String, prefix: IntArray, limit: Int = 64): List<Resp> {
+        val out = ArrayList<Resp>()
+        var cur = prefix
+        repeat(limit) {
+            val r = try { request(ip, cur, 0xA1) } catch (_: IllegalStateException) { return out }
+            if (r.oid.size < prefix.size || !r.oid.copyOf(prefix.size).contentEquals(prefix) || r.tag in 0x80..0x82) return out
+            out.add(r)
+            cur = r.oid
+        }
+        return out
+    }
+
+    data class Supply(val name: String, val level: Int?, val max: Int?)
+
+    /** Printer-MIB prtMarkerSupplies: опис (.6), максимум (.8), рівень (.9) */
+    fun supplies(ip: String): List<Supply> {
+        val base = intArrayOf(1, 3, 6, 1, 2, 1, 43, 11, 1, 1)
+        fun col(c: Int): Map<String, Resp> =
+            walk(ip, base + c).associateBy { it.oid.drop(base.size + 1).joinToString(".") }
+        val desc = col(6); val mx = col(8); val lvl = col(9)
+        fun num(r: Resp?) = r?.let { java.math.BigInteger(it.value).toInt() }
+        return desc.map { (k, r) ->
+            Supply(String(r.value, Charsets.ISO_8859_1).trim('\u0000', ' '), num(lvl[k]), num(mx[k]))
+        }
+    }
+
+    /** % заповнення боксу: рівень у Printer-MIB для «приймача» = вільне місце */
+    fun boxFill(list: List<Supply>): Pair<Supply, Int?>? {
+        val s = list.firstOrNull { it.name.contains("maint", true) || it.name.contains("waste", true) } ?: return null
+        val free = if (s.level != null && s.level >= 0 && s.max != null && s.max > 0)
+            Math.round(100.0 * s.level / s.max).toInt() else null
+        return s to free?.let { 100 - it }
     }
 
     fun command(ip: String, cmd: String, payload: ByteArray): ByteArray {
@@ -156,6 +213,8 @@ object EpsonSnmp {
     data class Status(
         val model: String, val serial: String, val state: String,
         val error: String?, val boxes: List<Box>,
+        val fields: Map<Int, ByteArray> = emptyMap(),
+        val supplies: List<Supply> = emptyList(),
     )
 
     private val ERRORS = mapOf(
@@ -189,11 +248,13 @@ object EpsonSnmp {
         val end = minOf(data.size, p + ln)
         var state = "?"; var error: String? = null; var serial = ""
         val boxes = ArrayList<Box>()
+        val fields = LinkedHashMap<Int, ByteArray>()
         while (p + 2 <= end) {
             val t = data[p].toInt() and 0xFF
             val n = data[p + 1].toInt() and 0xFF
             val item = data.copyOfRange(p + 2, minOf(end, p + 2 + n))
             p += 2 + n
+            fields[t] = item
             if (item.isEmpty()) continue
             val b0 = item[0].toInt() and 0xFF
             when (t) {
@@ -211,7 +272,7 @@ object EpsonSnmp {
                 0x40 -> serial = String(item, Charsets.US_ASCII).trim('\u0000', ' ')
             }
         }
-        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes)
+        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes, fields)
     }
 
     private fun parse1284(s: String): Map<String, String> =
@@ -225,7 +286,9 @@ object EpsonSnmp {
             parse1284(String(get(ip, IEEE1284_ID), Charsets.US_ASCII))
         } catch (_: Exception) { emptyMap() }
         val model = ident["MDL"] ?: ident["MODEL"] ?: "?"
-        return parseSt2(command(ip, "st", byteArrayOf(0x01)), model, ident["SN"] ?: "")
+        val st = parseSt2(command(ip, "st", byteArrayOf(0x01)), model, ident["SN"] ?: "")
+        val sup = try { supplies(ip) } catch (_: Exception) { emptyList() }
+        return st.copy(supplies = sup)
     }
 
     /** Команда rw: знімає блок «бокс повний» до вимкнення принтера. */

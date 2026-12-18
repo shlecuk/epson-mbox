@@ -138,8 +138,40 @@ fun Screen() {
                     InfoRow("Помилка", s.error ?: "немає")
                     val b = s.boxes.firstOrNull()
                     InfoRow("Бокс", b?.status ?: "принтер не повідомив", BoxColors[b?.code] ?: Color.Unspecified)
+                    val fill = EpsonSnmp.boxFill(s.supplies)
+                    val pct = fill?.second
+                    InfoRow(
+                        "Заповнено",
+                        when {
+                            pct != null -> "$pct %  (вільно ${100 - pct} %)"
+                            fill != null -> "невідомо (рівень ${fill.first.level}, макс ${fill.first.max})"
+                            else -> "принтер не повідомив"
+                        },
+                        BoxColors[b?.code] ?: Color.Unspecified,
+                    )
+                    if (pct != null) {
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            color = BoxColors[b?.code] ?: MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(8.dp),
+                        )
+                    }
                     InfoRow("Обходів було", b?.bypassCount?.toString() ?: "—")
                 }
+            }
+            var diag by remember { mutableStateOf(false) }
+            TextButton(onClick = { diag = !diag }) { Text(if (diag) "Сховати діагностику" else "Діагностика") }
+            if (diag) {
+                val txt = buildString {
+                    appendLine("Витратні матеріали (опис — рівень / макс):")
+                    if (s.supplies.isEmpty()) appendLine("  немає")
+                    s.supplies.forEach { appendLine("  ${it.name} — ${it.level} / ${it.max}") }
+                    appendLine("Поля ST2:")
+                    s.fields.toSortedMap().forEach { (t, v) ->
+                        appendLine("  0x%02X: ".format(t) + v.joinToString(" ") { "%02x".format(it) })
+                    }
+                }
+                Text(txt, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
             Button(
                 onClick = { confirm = true },

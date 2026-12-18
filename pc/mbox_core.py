@@ -41,9 +41,10 @@ def _oid(oid):
     return _tlv(0x06, bytes(out))
 
 
-def snmp_get_request(oid, req_id, community=b"public"):
+def snmp_get_request(oid, req_id, community=b"public", pdu_tag=0xA0):
+    """pdu_tag: 0xA0 = GET, 0xA1 = GETNEXT"""
     varbind = _tlv(0x30, _oid(oid) + b"\x05\x00")
-    pdu = _tlv(0xA0, _int(req_id) + _int(0) + _int(0) + _tlv(0x30, varbind))
+    pdu = _tlv(pdu_tag, _int(req_id) + _int(0) + _int(0) + _tlv(0x30, varbind))
     return _tlv(0x30, _int(0) + _tlv(0x04, community) + pdu)
 
 
@@ -59,8 +60,19 @@ def _read_tlv(buf, pos):
     return tag, buf[pos:pos + n], pos + n
 
 
-def snmp_parse_response(data):
-    """-> (req_id, error_status, value_tag, value_bytes)"""
+def _decode_oid(b):
+    out = [b[0] // 40, b[0] % 40]
+    v = 0
+    for x in b[1:]:
+        v = (v << 7) | (x & 0x7F)
+        if not x & 0x80:
+            out.append(v)
+            v = 0
+    return tuple(out)
+
+
+def snmp_parse_response(data, with_oid=False):
+    """-> (req_id, error_status, value_tag, value_bytes[, oid])"""
     _, msg, _ = _read_tlv(data, 0)
     _, _, p = _read_tlv(msg, 0)          # version
     _, _, p = _read_tlv(msg, p)          # community
@@ -72,19 +84,20 @@ def snmp_parse_response(data):
     _, _, p = _read_tlv(pdu, p)          # error index
     _, vbl, _ = _read_tlv(pdu, p)
     _, vb, _ = _read_tlv(vbl, 0)
-    _, _, q = _read_tlv(vb, 0)           # oid
+    _, oid_b, q = _read_tlv(vb, 0)
     vtag, val, _ = _read_tlv(vb, q)
-    return (int.from_bytes(rid, "big", signed=True),
-            int.from_bytes(err, "big"), vtag, val)
+    res = (int.from_bytes(rid, "big", signed=True),
+           int.from_bytes(err, "big"), vtag, val)
+    return res + (_decode_oid(oid_b),) if with_oid else res
 
 
 class SnmpLink:
     def __init__(self, ip, timeout=3.0, retries=2):
         self.ip, self.timeout, self.retries = ip, timeout, retries
 
-    def get(self, oid):
+    def get(self, oid, _next=False):
         rid = int.from_bytes(os.urandom(3), "big")
-        req = snmp_get_request(oid, rid)
+        req = snmp_get_request(oid, rid, pdu_tag=0xA1 if _next else 0xA0)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(self.timeout)
             for _ in range(self.retries + 1):
@@ -92,14 +105,41 @@ class SnmpLink:
                 try:
                     while True:
                         data, _ = s.recvfrom(65535)
-                        r, err, tag, val = snmp_parse_response(data)
+                        r, err, tag, val, oid_r = snmp_parse_response(data, True)
                         if r == rid:
                             if err:
                                 raise RuntimeError(f"SNMP помилка {err}")
-                            return val
+                            return (oid_r, tag, val) if _next else val
                 except socket.timeout:
                     continue
         raise TimeoutError(f"принтер {self.ip} не відповідає по SNMP")
+
+    def walk(self, prefix, limit=64):
+        """GETNEXT по піддереву. -> [(oid, tag, value)]"""
+        out, cur = [], tuple(prefix)
+        for _ in range(limit):
+            try:
+                oid, tag, val = self.get(cur, _next=True)
+            except RuntimeError:
+                break
+            if oid[:len(prefix)] != tuple(prefix) or tag in (0x80, 0x81, 0x82):
+                break
+            out.append((oid, tag, val))
+            cur = oid
+        return out
+
+    def supplies(self):
+        """Printer-MIB prtMarkerSupplies: [(опис, рівень, максимум)]"""
+        base = (1, 3, 6, 1, 2, 1, 43, 11, 1, 1)
+        def col(c):
+            res = {}
+            for oid, tag, val in self.walk(base + (c,)):
+                res[oid[len(base) + 1:]] = (val.decode("latin-1").strip("\x00 ")
+                                            if tag == 0x04 else
+                                            int.from_bytes(val, "big", signed=True))
+            return res
+        desc, mx, lvl = col(6), col(8), col(9)
+        return [(desc[k], lvl.get(k), mx.get(k)) for k in desc]
 
     def epson(self, cmd: str, payload: bytes) -> bytes:
         raw = cmd.encode("ascii") + struct.pack("<H", len(payload)) + payload
@@ -212,8 +252,32 @@ def parse_1284(s: str) -> dict:
     return d
 
 
+def supply_percent(level, maximum):
+    """Printer-MIB: рівень >= 0 — одиниці; -3 — «щось є», -2 — невідомо."""
+    if level is None or level < 0 or not maximum or maximum <= 0:
+        return None
+    return round(100 * level / maximum)
+
+
+def box_fill_percent(supplies):
+    """% заповнення боксу з таблиці витратних матеріалів (рівень = вільне місце)."""
+    for desc, lvl, mx in supplies:
+        d = desc.lower()
+        if "maint" in d or "waste" in d:
+            free = supply_percent(lvl, mx)
+            return desc, (None if free is None else 100 - free), lvl, mx
+    return None
+
+
 def get_status(link) -> dict:
     st = parse_st2(link.epson("st", b"\x01"))
+    st["supplies"] = []
+    if hasattr(link, "supplies"):
+        try:
+            st["supplies"] = link.supplies()
+        except Exception:
+            pass
+    st["box_fill"] = box_fill_percent(st["supplies"])
     ident = parse_1284(link.ieee1284_id())
     st["model"] = ident.get("MDL") or ident.get("MODEL") or "?"
     if not st.get("serial"):

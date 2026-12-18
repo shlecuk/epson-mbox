@@ -59,11 +59,16 @@ class App(tk.Tk):
         self.fields = {}
         for r, (key, label) in enumerate([("model", "Модель"), ("serial", "Серійний"),
                                           ("state", "Стан"), ("error", "Помилка"),
-                                          ("box", "Бокс"), ("count", "Обходів було")]):
+                                          ("box", "Бокс"), ("fill", "Заповнено"),
+                                          ("count", "Обходів було")]):
             ttk.Label(info, text=label + ":").grid(row=r, column=0, sticky="w", pady=2)
             v = ttk.Label(info, text="—", font=("Segoe UI", 10, "bold"))
             v.grid(row=r, column=1, sticky="w", padx=10)
             self.fields[key] = v
+        self.bar = ttk.Progressbar(info, maximum=100, length=220)
+        self.bar.grid(row=5, column=2, sticky="w")
+        ttk.Button(info, text="Діагностика", command=self.on_diag).grid(
+            row=6, column=2, sticky="e")
 
         self.bypass_btn = ttk.Button(root, text="Зняти блок «бокс повний»",
                                      style="Big.TButton", command=self.on_bypass,
@@ -167,6 +172,28 @@ class App(tk.Tk):
             f["box"].configure(text="принтер не повідомив", foreground="black")
             f["count"].configure(text="—")
             self.bypass_btn.configure(state="disabled")
+        bf = s.get("box_fill")
+        if bf and bf[1] is not None:
+            f["fill"].configure(text=f"{bf[1]} %   (вільно {100 - bf[1]} %)")
+            self.bar["value"] = bf[1]
+        else:
+            f["fill"].configure(text="принтер не повідомив" if not bf
+                                else f"невідомо (рівень {bf[2]}, макс {bf[3]})")
+            self.bar["value"] = 0
+
+    def on_diag(self):
+        s = self.status
+        if not s:
+            return
+        lines = ["Витратні матеріали (Printer-MIB): опис — рівень / максимум"]
+        lines += [f"  {d} — {l} / {m}" for d, l, m in s.get("supplies", [])] or ["  немає (USB або принтер не надає)"]
+        lines.append("\nПоля статусу ST2:")
+        lines += [f"  0x{t:02X}: {v.hex(' ')}" for t, v in sorted(s.get("fields", {}).items())]
+        w = tk.Toplevel(self)
+        w.title("Діагностика")
+        t = tk.Text(w, width=90, height=30, font=("Consolas", 9))
+        t.insert("1.0", "\n".join(lines))
+        t.pack(fill="both", expand=True)
 
     def on_bypass(self):
         if not self.link or not self.status:
