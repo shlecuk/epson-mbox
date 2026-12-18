@@ -157,6 +157,13 @@ fun Screen() {
                         )
                     }
                     InfoRow("Обходів було", b?.bypassCount?.toString() ?: "—")
+                    val c = maxOf(s.pagesColor ?: 0, 0); val m = maxOf(s.pagesMono ?: 0, 0)
+                    InfoRow("Відбитків", if (s.pagesColor == null) "—" else "${c + m}\nкольор. $c · ч/б $m")
+                    InfoRow("Чорнило", when {
+                        s.ink.isEmpty() -> "—"
+                        s.ink.all { it > 100 } -> "принтер не вимірює"
+                        else -> s.ink.zip(listOf("K", "C", "M", "Y")).joinToString("  ") { "${it.second} ${it.first}%" }
+                    })
                 }
             }
             var diag by remember { mutableStateOf(false) }

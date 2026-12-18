@@ -12,8 +12,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP)
-        self.geometry("580x720")
-        self.minsize(540, 680)
+        self.geometry("580x800")
+        self.minsize(540, 760)
         self.link = None
         self.status = None
         self.q = queue.Queue()
@@ -59,16 +59,18 @@ class App(tk.Tk):
         self.fields = {}
         for r, (key, label) in enumerate([("model", "Модель"), ("serial", "Серійний"),
                                           ("state", "Стан"), ("error", "Помилка"),
-                                          ("box", "Бокс"), ("fill", "Заповнено"),
-                                          ("count", "Обходів було")]):
+                                          ("pages", "Відбитків"), ("ink", "Чорнило"),
+                                          ("box", "Бокс"), ("count", "Обходів було"),
+                                          ("fill", "Заповнено")]):
             ttk.Label(info, text=label + ":").grid(row=r, column=0, sticky="w", pady=2)
             v = ttk.Label(info, text="—", font=("Segoe UI", 10, "bold"))
             v.grid(row=r, column=1, sticky="w", padx=10)
             self.fields[key] = v
-        self.bar = ttk.Progressbar(info, maximum=100, length=220)
-        self.bar.grid(row=5, column=2, sticky="w")
+        self.bar = ttk.Progressbar(info, maximum=100)
+        self.bar.grid(row=9, column=0, columnspan=2, sticky="we", pady=(6, 2))
         ttk.Button(info, text="Діагностика", command=self.on_diag).grid(
-            row=6, column=2, sticky="e")
+            row=10, column=1, sticky="e", pady=(4, 0))
+        info.columnconfigure(1, weight=1)
 
         self.bypass_btn = ttk.Button(root, text="Зняти блок «бокс повний»",
                                      style="Big.TButton", command=self.on_bypass,
@@ -172,6 +174,19 @@ class App(tk.Tk):
             f["box"].configure(text="принтер не повідомив", foreground="black")
             f["count"].configure(text="—")
             self.bypass_btn.configure(state="disabled")
+        pg = s.get("pages")
+        if pg:
+            c, m = max(pg["color"], 0), max(pg["mono"], 0)
+            f["pages"].configure(text=f"{c + m:,}  (кольор. {c:,}, ч/б {m:,})".replace(",", " "))
+        else:
+            f["pages"].configure(text="—")
+        ink = s.get("ink", [])
+        if ink and all(x > 100 for x in ink):
+            f["ink"].configure(text="принтер не вимірює (EcoTank)")
+        elif ink:
+            f["ink"].configure(text="  ".join(f"{n} {x}%" for n, x in zip("KCMY", ink)))
+        else:
+            f["ink"].configure(text="—")
         bf = s.get("box_fill")
         if bf and bf[1] is not None:
             f["fill"].configure(text=f"{bf[1]} %   (вільно {100 - bf[1]} %)")

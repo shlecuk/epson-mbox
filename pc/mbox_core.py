@@ -242,6 +242,14 @@ def parse_st2(data: bytes) -> dict:
             # Бокс(и) обслуговування, як їх читає Epson Status Monitor (E_WT11P0.DLL):
             # байт 0..100 — рівень у %, інші значення — коди стану ('s', 'n', 0xFF…)
             out["tanks"] = [b if b <= 100 else None for b in item]
+        elif t == 0x36 and len(item) >= 20:
+            # лічильники аркушів (int32 LE): звичайні, сторінки, кольорові, ч/б, порожні; -1 = не веде
+            v = [int.from_bytes(item[i:i + 4], "little", signed=True) for i in range(0, 20, 4)]
+            out["pages"] = {"color": v[2], "mono": v[3], "blank": v[4]}
+        elif t == 0x0F and item:
+            # чорнило: [довжина запису, (колір, слот, рівень)...]; 0x69 (105) = рівень не вимірюється
+            step = item[0]
+            out["ink"] = [item[k + 2] for k in range(1, len(item) - 2, step)] if step >= 3 else []
         elif t == 0x40:
             out["serial"] = item.decode("ascii", "replace").strip("\x00 ")
     return out

@@ -217,6 +217,10 @@ object EpsonSnmp {
         val supplies: List<Supply> = emptyList(),
         /** Поле ST2 0x0D: рівень боксу в % (0..100), як у Epson Status Monitor */
         val tankLevel: Int? = null,
+        /** Поле 0x36: кольорові, ч/б, порожні (-1 = не веде) */
+        val pagesColor: Int? = null, val pagesMono: Int? = null,
+        /** Поле 0x0F: рівні чорнила; 105 (0x69) = не вимірюється */
+        val ink: List<Int> = emptyList(),
     )
 
     private val ERRORS = mapOf(
@@ -275,7 +279,16 @@ object EpsonSnmp {
             }
         }
         val tank = fields[0x0D]?.map { it.toInt() and 0xFF }?.firstOrNull { it <= 100 }
-        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes, fields, tankLevel = tank)
+        fun le32(b: ByteArray, o: Int) = (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8) or
+            ((b[o + 2].toInt() and 0xFF) shl 16) or (b[o + 3].toInt() shl 24)
+        val pc = fields[0x36]?.takeIf { it.size >= 20 }
+        val inkF = fields[0x0F]
+        val ink = if (inkF != null && inkF.isNotEmpty() && (inkF[0].toInt() and 0xFF) >= 3) {
+            val st = inkF[0].toInt() and 0xFF
+            (1 until inkF.size - 2 step st).map { inkF[it + 2].toInt() and 0xFF }
+        } else emptyList()
+        return Status(model, serial.ifEmpty { fallbackSerial }, state, error, boxes, fields, tankLevel = tank,
+            pagesColor = pc?.let { le32(it, 8) }, pagesMono = pc?.let { le32(it, 12) }, ink = ink)
     }
 
     private fun parse1284(s: String): Map<String, String> =
